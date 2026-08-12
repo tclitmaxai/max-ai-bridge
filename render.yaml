@@ -1,28 +1,44 @@
 services:
-  - type: worker          # worker — не web-сервис, нет HTTP-порта, не засыпает по таймауту
+  - type: web               # Web Service — Render видит порт, не засыпает при наличии трафика
     name: max-ai-bridge
     runtime: docker
     dockerfilePath: ./Dockerfile
-    # Render Free не даёт persistent disk для worker-сервисов,
-    # поэтому сессия MAX (cache/main.db) будет сброшена при рестарте.
-    # Решение: авторизоваться один раз локально, закоммитить cache/main.db
-    # в приватный репозиторий — или использовать платный тир с диском.
+    healthCheckPath: /healthz  # render_utils.py отвечает на этот путь
+
     envVars:
+      # --- Обязательные ---
       - key: MAX_PHONE
-        sync: false       # заполняется вручную в Render Dashboard
+        sync: false           # заполняется вручную в Render Dashboard
       - key: MAX_SESSION
-        sync: false       # base64 от cache/main.db, получить: python session.py export
+        sync: false           # base64 сессии; получить: python core/session.py export
+
+      # --- Хранилище (рекомендуется) ---
       - key: TURSO_URL
-        sync: false
+        sync: false           # libsql://your-db.turso.io
       - key: TURSO_AUTH_TOKEN
-        sync: false
+        sync: false           # JWT-токен из turso db tokens create
+
+      # --- Нейросети ---
       - key: AI_PROVIDERS
-        sync: false
+        sync: false           # JSON с провайдерами, см. .env.example
+      - key: AI_DEFAULT_PROVIDER
+        sync: false           # имя провайдера по умолчанию
+
+      # --- Настройки бота ---
       - key: TRIGGER_PREFIX
-        value: "@a "
+        value: "@a "          # префикс для обращения к боту (с пробелом в конце)
       - key: COMMAND_PREFIX
         value: "!ai"
       - key: HISTORY_CONTEXT_TURNS
         value: "6"
       - key: SEARCH_ENGINE
-        value: "none"
+        value: "none"         # none | searxng | keenable
+
+      # --- Keepalive (опционально) ---
+      # Если сервис на Free тарифе засыпает — задайте KEEPALIVE_URL равным
+      # публичному URL этого сервиса (https://your-app.onrender.com/healthz).
+      # render_utils.py будет пинговать его каждые KEEPALIVE_INTERVAL_SECONDS секунд.
+      - key: KEEPALIVE_URL
+        sync: false
+      - key: KEEPALIVE_INTERVAL_SECONDS
+        value: "300"

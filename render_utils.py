@@ -1,3 +1,12 @@
+"""
+Утилиты для деплоя на Render (Web Service режим).
+
+  start_health_server()   — запускает HTTP-сервер на PORT (нужен Render для health check)
+  start_keepalive_loop()  — пингует KEEPALIVE_URL раз в KEEPALIVE_INTERVAL_SECONDS секунд
+                            (нужно если сервис на бесплатном тарифе засыпает)
+
+Оба запускаются в daemon-потоках и не мешают основному asyncio-циклу бота.
+"""
 import os
 import threading
 import urllib.request
@@ -14,12 +23,11 @@ class HealthHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-
         self.send_response(404)
         self.end_headers()
 
     def log_message(self, format: str, *args) -> None:  # noqa: A003
-        return
+        return  # подавляем стандартные access-логи
 
 
 def get_listen_port(default: str = "8000") -> int:
@@ -33,24 +41,28 @@ def get_listen_port(default: str = "8000") -> int:
 
 
 def start_health_server(host: str = "0.0.0.0", port: int | None = None) -> ThreadingHTTPServer:
+    """Запускает HTTP health-сервер в daemon-потоке. Render требует открытый порт."""
     listen_port = port if port is not None else get_listen_port()
     server = ThreadingHTTPServer((host, listen_port), HealthHandler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
+    threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
 
 
 def start_keepalive_loop() -> threading.Event | None:
+    """
+    Периодически пингует KEEPALIVE_URL чтобы не дать сервису засыпать.
+    Возвращает Event для остановки петли, или None если KEEPALIVE_URL не задан.
+    """
     keepalive_url = os.getenv("KEEPALIVE_URL")
     if not keepalive_url:
         return None
 
     try:
-        interval_seconds = int(os.getenv("KEEPALIVE_INTERVAL_SECONDS", "300"))
+        interval = int(os.getenv("KEEPALIVE_INTERVAL_SECONDS", "300"))
     except ValueError:
-        interval_seconds = 300
+        interval = 300
 
-    if interval_seconds <= 0:
+    if interval <= 0:
         return None
 
     stop_event = threading.Event()
@@ -58,12 +70,11 @@ def start_keepalive_loop() -> threading.Event | None:
     def _runner() -> None:
         while not stop_event.is_set():
             try:
-                with urllib.request.urlopen(keepalive_url, timeout=10) as response:  # noqa: S310
-                    response.read(1)
+                with urllib.request.urlopen(keepalive_url, timeout=10) as r:
+                    r.read(1)
             except Exception:
                 pass
-            stop_event.wait(interval_seconds)
+            stop_event.wait(interval)
 
-    thread = threading.Thread(target=_runner, daemon=True)
-    thread.start()
+    threading.Thread(target=_runner, daemon=True).start()
     return stop_event
